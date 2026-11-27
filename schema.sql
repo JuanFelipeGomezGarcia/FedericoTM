@@ -12,8 +12,9 @@ CREATE TABLE categories (
   id SERIAL PRIMARY KEY,
   tournament_id INTEGER REFERENCES tournaments(id) ON DELETE CASCADE,
   name VARCHAR(255) NOT NULL,
-  players_per_group INTEGER NOT NULL,
-  qualified_per_group INTEGER NOT NULL,
+  format VARCHAR(20) DEFAULT 'groups' CHECK (format IN ('groups', 'bracket')),
+  players_per_group INTEGER NOT NULL DEFAULT 0,
+  qualified_per_group INTEGER NOT NULL DEFAULT 0,
   is_finished BOOLEAN DEFAULT FALSE
 );
 
@@ -75,7 +76,7 @@ CREATE TABLE table_assignments (
   group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
   group_name VARCHAR(100),
   match_id INTEGER NOT NULL,
-  match_type VARCHAR(20) DEFAULT 'round-robin' CHECK (match_type IN ('round-robin', 'elimination')),
+  match_type VARCHAR(20) DEFAULT 'round-robin' CHECK (match_type IN ('round-robin', 'elimination', 'manual')),
   p1_name VARCHAR(255),
   p2_name VARCHAR(255),
   assigned_at TIMESTAMPTZ DEFAULT NOW(),

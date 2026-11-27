@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { isAdminRequest, unauthorizedResponse } from '@/lib/auth'
 
 export async function GET(request: NextRequest) {
   try {
@@ -37,6 +38,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
+  }
+
   try {
     const { category_id, group_id, player1_id, player2_id } = await request.json()
     const result = await pool.query(
@@ -50,35 +55,34 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
+  }
+
   try {
     const { id, result } = await request.json()
 
-    // Validate format #-#
-    if (result !== null && result !== '') {
+    if (result !== null && result !== undefined && result !== '') {
       const regex = /^\d+-\d+$/
       if (!regex.test(result)) {
         return NextResponse.json({ error: 'Formato inválido. Usa #-# (ej: 3-1)' }, { status: 400 })
       }
     }
 
+    const matchResult = await pool.query('SELECT * FROM round_robin_matches WHERE id = $1', [id])
+    const match = matchResult.rows[0]
+    if (!match) return NextResponse.json({ error: 'Match not found' }, { status: 404 })
+
+    const catResult = await pool.query('SELECT is_finished FROM categories WHERE id = $1', [match.category_id])
+    if (catResult.rows[0]?.is_finished) {
+      return NextResponse.json({ error: 'Category is finished' }, { status: 403 })
+    }
+
     let winner_id: number | null = null
-
     if (result && result !== '') {
-      const matchResult = await pool.query('SELECT * FROM round_robin_matches WHERE id = $1', [id])
-      const match = matchResult.rows[0]
-      if (!match) return NextResponse.json({ error: 'Match not found' }, { status: 404 })
-
-      // Check category is not finished
-      const catResult = await pool.query('SELECT is_finished FROM categories WHERE id = $1', [match.category_id])
-      if (catResult.rows[0]?.is_finished) {
-        return NextResponse.json({ error: 'Category is finished' }, { status: 403 })
-      }
-
-      const parts = result.split('-').map((n: string) => parseInt(n))
-      const [s1, s2] = parts
+      const [s1, s2] = result.split('-').map((n: string) => parseInt(n, 10))
       if (s1 > s2) winner_id = match.player1_id
       else if (s2 > s1) winner_id = match.player2_id
-      else winner_id = null // draw (shouldn't happen in table tennis but handle gracefully)
     }
 
     const updated = await pool.query(

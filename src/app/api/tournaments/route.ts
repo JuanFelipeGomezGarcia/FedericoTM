@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { isAdminRequest, unauthorizedResponse } from '@/lib/auth'
 
 export async function GET() {
   try {
@@ -12,6 +13,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
+  }
   try {
     const { name, date, tables } = await request.json()
     const tablesCount = tables ? parseInt(tables, 10) : 0

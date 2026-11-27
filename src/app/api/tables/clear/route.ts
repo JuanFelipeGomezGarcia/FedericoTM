@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { isAdminRequest, unauthorizedResponse } from '@/lib/auth'
 
 export async function POST(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
+  }
   try {
     const { tournamentId, tableNumber } = await request.json()
 

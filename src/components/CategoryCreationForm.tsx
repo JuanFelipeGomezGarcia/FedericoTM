@@ -1,10 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertCircle, Plus } from 'lucide-react'
+import { AlertCircle, GitBranch, Layers, Plus } from 'lucide-react'
+
+export type CategoryFormat = 'groups' | 'bracket'
 
 export interface CategoryDraft {
   name: string
+  format: CategoryFormat
   players: string
   players_per_group: string
   qualified_per_group: string
@@ -21,6 +24,7 @@ interface CategoryCreationFormProps {
 
 const emptyValues = (): CategoryDraft => ({
   name: '',
+  format: 'groups',
   players: '',
   players_per_group: '4',
   qualified_per_group: '2',
@@ -65,32 +69,66 @@ export default function CategoryCreationForm({
             required
           />
         </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-muted-foreground mb-1.5">Jugadores por grupo</label>
-            <input
-              type="number"
-              min="2"
-              max="20"
-              value={values.players_per_group}
-              onChange={(event) => setValues({ ...values, players_per_group: event.target.value })}
-              className="input-field"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-muted-foreground mb-1.5">Clasificados por grupo</label>
-            <input
-              type="number"
-              min="1"
-              max="10"
-              value={values.qualified_per_group}
-              onChange={(event) => setValues({ ...values, qualified_per_group: event.target.value })}
-              className="input-field"
-              required
-            />
+
+        <div>
+          <label className="block text-sm font-medium text-muted-foreground mb-1.5">Formato de competencia</label>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setValues({ ...values, format: 'groups' })}
+              className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+                values.format === 'groups'
+                  ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-400'
+                  : 'bg-secondary/40 border-border/50 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              Cuadros (Grupos)
+            </button>
+            <button
+              type="button"
+              onClick={() => setValues({ ...values, format: 'bracket' })}
+              className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+                values.format === 'bracket'
+                  ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-400'
+                  : 'bg-secondary/40 border-border/50 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <GitBranch className="w-4 h-4" />
+              Llave Directa (ITTF)
+            </button>
           </div>
         </div>
+
+        {values.format === 'groups' && (
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-muted-foreground mb-1.5">Jugadores por grupo</label>
+              <input
+                type="number"
+                min="2"
+                max="20"
+                value={values.players_per_group}
+                onChange={(event) => setValues({ ...values, players_per_group: event.target.value })}
+                className="input-field"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-muted-foreground mb-1.5">Clasificados por grupo</label>
+              <input
+                type="number"
+                min="1"
+                max="10"
+                value={values.qualified_per_group}
+                onChange={(event) => setValues({ ...values, qualified_per_group: event.target.value })}
+                className="input-field"
+                required
+              />
+            </div>
+          </div>
+        )}
+
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="block text-sm font-medium text-muted-foreground">Participantes</label>
@@ -106,14 +144,20 @@ export default function CategoryCreationForm({
             placeholder={'Juan García\nMaría López\nCarlos Martínez\n(uno por línea, en orden de nivel)'}
             required
           />
-          <p className="text-xs text-muted-foreground mt-1.5">Un participante por línea, ordenados por nivel (el primero es el mejor)</p>
+          <p className="text-xs text-muted-foreground mt-1.5">
+            {values.format === 'bracket'
+              ? 'Un participante por línea, ordenados por ranking (1º = Seed 1, 2º = Seed 2). Se armará la llave directa según reglas ITTF.'
+              : 'Un participante por línea, ordenados por nivel (el primero es el mejor)'}
+          </p>
         </div>
+
         {error && (
           <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
             {error}
           </div>
         )}
+
         <button type="submit" disabled={isSubmitting} className="btn-secondary w-full disabled:opacity-50">
           {isSubmitting ? (
             <div className="w-4 h-4 border-2 border-foreground/20 border-t-foreground rounded-full animate-spin" />

@@ -158,9 +158,13 @@ export default function CategoryPage() {
       return
     }
     if (!allMatchesDone) return
+    const token = localStorage.getItem('admin-token')
     const res = await fetch('/api/generate-elimination', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({ categoryId: parseInt(categoryId) })
     })
     if (res.ok) {
@@ -368,9 +372,13 @@ export default function CategoryPage() {
   const saveTiebreak = async () => {
     if (tiebreakGroup === null) return
     setSavingTiebreak(true)
+    const token = localStorage.getItem('admin-token')
     await fetch('/api/manual-tiebreak', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({
         groupId: tiebreakGroup,
         tiebreaks: tiebreakOrder.map((p, i) => ({ playerId: p.id, position: i + 1 }))

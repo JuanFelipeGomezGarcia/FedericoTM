@@ -54,8 +54,9 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
     }
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     localStorage.removeItem('admin-token')
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setIsLoggedIn(false)
     setUsername('')
     setPassword('')

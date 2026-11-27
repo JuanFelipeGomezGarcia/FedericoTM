@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
+import { isAdminRequest, unauthorizedResponse } from '@/lib/auth'
 
 export async function GET(
   request: NextRequest,
@@ -22,6 +23,9 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
+  }
   try {
     const result = await pool.query('DELETE FROM categories WHERE id = $1 RETURNING *', [params.id])
 

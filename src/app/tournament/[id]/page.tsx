@@ -22,6 +22,7 @@ interface Category {
   id: number
   tournament_id: number
   name: string
+  format?: 'groups' | 'bracket'
   players_per_group: number
   qualified_per_group: number
   is_finished: boolean
@@ -74,12 +75,17 @@ export default function TournamentPage() {
     setCreatingCategory(true)
     setCategoryError('')
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/categories', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           tournament_id: Number(tournamentId),
           name: values.name,
+          format: values.format,
           players: values.players,
           players_per_group: parseInt(values.players_per_group, 10),
           qualified_per_group: parseInt(values.qualified_per_group, 10),
@@ -107,8 +113,10 @@ export default function TournamentPage() {
 
     setDeletingCategory(categoryId)
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch(`/api/categories/${categoryId}`, {
         method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
 
       if (!res.ok) {
@@ -261,7 +269,11 @@ export default function TournamentPage() {
                 style={{ animationDelay: `${i * 0.06}s`, opacity: 0 }}
               >
                 <Link
-                  href={`/tournament/${tournamentId}/category/${cat.id}`}
+                  href={
+                    cat.format === 'bracket'
+                      ? `/tournament/${tournamentId}/category/${cat.id}/bracket`
+                      : `/tournament/${tournamentId}/category/${cat.id}`
+                  }
                   className="space-y-4 block"
                   onClick={(event) => {
                     if (deletingCategory === cat.id) event.preventDefault()
@@ -287,14 +299,23 @@ export default function TournamentPage() {
                     {cat.name}
                   </h3>
                   <div className="space-y-1.5 mb-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">Jugadores por grupo</span>
-                      <span className="font-semibold text-foreground">{cat.players_per_group}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">Clasificados por grupo</span>
-                      <span className="font-semibold text-foreground">{cat.qualified_per_group}</span>
-                    </div>
+                    {cat.format === 'bracket' ? (
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">Formato</span>
+                        <span className="font-semibold text-cyan-400">Llave directa (ITTF)</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">Jugadores por grupo</span>
+                          <span className="font-semibold text-foreground">{cat.players_per_group}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">Clasificados por grupo</span>
+                          <span className="font-semibold text-foreground">{cat.qualified_per_group}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div className="flex items-center justify-between pt-3 border-t border-border/50">
                     <span className="text-xs text-muted-foreground">Ver categoría</span>

@@ -76,6 +76,7 @@ export default function BracketPage() {
   const [tableAssignments, setTableAssignments] = useState<Record<number, any>>({})
   const [tableUpdateTrigger, setTableUpdateTrigger] = useState(0) // tableNumber -> { ... }
   const [categoryName, setCategoryName] = useState<string>('')
+  const [categoryFormat, setCategoryFormat] = useState<'groups' | 'bracket'>('groups')
 
   const eliminationRoundLabel = (round: number, totalRounds: number) => {
     const fromEnd = totalRounds - round
@@ -196,6 +197,7 @@ export default function BracketPage() {
         if (res.ok) {
           const data = await res.json()
           setCategoryName(data.name || '')
+          setCategoryFormat(data.format === 'bracket' ? 'bracket' : 'groups')
         }
       } catch (e) {
         console.error('Error fetching category', e)
@@ -247,9 +249,13 @@ export default function BracketPage() {
     const [matchBId, slotB] = (over.id as string).split('-')
 
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/elimination-matches/swap', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ matchAId, slotA, matchBId, slotB })
       })
       if (res.ok) {
@@ -269,9 +275,13 @@ export default function BracketPage() {
     setSwapping(true)
     setShowAddModal(false)
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/elimination-matches/add-player', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ categoryId, playerName: newPlayerName })
       })
       if (res.ok) {
@@ -294,9 +304,13 @@ export default function BracketPage() {
     }
     setSwapping(true)
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/generate-elimination', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ categoryId })
       })
       if (res.ok) {
@@ -433,8 +447,11 @@ export default function BracketPage() {
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center space-y-4">
           <p className="text-muted-foreground">No hay llaves generadas aún.</p>
-          <Link href={`/tournament/${tournamentId}/category/${categoryId}`} className="btn-secondary inline-flex">
-            ← Volver a la categoría
+          <Link
+            href={categoryFormat === 'bracket' ? `/tournament/${tournamentId}` : `/tournament/${tournamentId}/category/${categoryId}`}
+            className="btn-secondary inline-flex"
+          >
+            ← Volver
           </Link>
         </div>
       </div>
@@ -459,7 +476,10 @@ export default function BracketPage() {
               </Link>
               <div className="h-4 w-px bg-border/40" />
               <div className="flex items-center gap-3">
-                <Link href={`/tournament/${tournamentId}/category/${categoryId}`} className="text-cyan-400 hover:text-cyan-300 text-sm font-medium transition-colors">
+                <Link
+                  href={categoryFormat === 'bracket' ? `/tournament/${tournamentId}` : `/tournament/${tournamentId}/category/${categoryId}`}
+                  className="text-cyan-400 hover:text-cyan-300 text-sm font-medium transition-colors"
+                >
                   <ArrowLeft className="w-4 h-4 inline mr-1" /> Volver
                 </Link>
                 <h1 className="text-base font-bold text-foreground">Llaves de Eliminación</h1>
@@ -760,7 +780,7 @@ export default function BracketPage() {
                           name={match.bye && !match.player2_id ? 'BYE' : match.player2_name}
                           playerId={match.player2_id}
                           winnerId={match.winner_id}
-                          canClick={!!canSetWinner && match.bye !== true && match.bye !== 'true'}
+                          canClick={!!canSetWinner && match.bye !== true}
                           canDrag={canDrag && match.round === 1}
                           saving={saving === match.id}
                           onClick={() => match.player2_id && setWinner(match.id, match.player2_id)}
@@ -775,7 +795,7 @@ export default function BracketPage() {
                           <div className="absolute -bottom-2.5 right-1 z-[100]">
                             <select
                               className="bg-card border border-border/80 text-[7px] font-black text-muted-foreground uppercase tracking-widest px-1.5 py-0.5 rounded shadow-lg hover:border-cyan-500/50 hover:text-cyan-400 transition-all outline-none cursor-pointer appearance-none text-center min-w-[60px]"
-                              value={Object.keys(tableAssignments).find(num => tableAssignments[num].matchId === match.id && tableAssignments[num].categoryId === categoryId) || ""}
+                              value={Object.keys(tableAssignments).find(num => tableAssignments[Number(num)].matchId === match.id && tableAssignments[Number(num)].categoryId === categoryId) || ""}
                               onChange={(e) => assignTable(parseInt(e.target.value) || 0, match)}
                             >
                               <option value="">MESAS —</option>

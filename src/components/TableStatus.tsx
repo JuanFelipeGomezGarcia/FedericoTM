@@ -53,9 +53,13 @@ export default function TableStatus({ tournamentId, isAdmin, updateTrigger = 0 }
   const handleClearTable = async (tableNum: number) => {
     try {
       setClearingTable(tableNum)
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/tables/clear', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ tournamentId, tableNumber: tableNum })
       })
       if (res.ok) {

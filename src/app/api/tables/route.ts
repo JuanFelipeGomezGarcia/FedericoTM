@@ -1,19 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
-import jwt from 'jsonwebtoken'
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key'
-
-function isAdmin(request: NextRequest): boolean {
-  const token = request.headers.get('authorization')?.replace('Bearer ', '')
-  if (!token) return false
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any
-    return decoded?.role === 'admin'
-  } catch {
-    return false
-  }
-}
+import { isAdminRequest, unauthorizedResponse } from '@/lib/auth'
 
 // GET /api/tables?tournamentId=X → devuelve { tablesCount, assignments }
 export async function GET(request: NextRequest) {
@@ -58,8 +45,8 @@ export async function GET(request: NextRequest) {
 
 // POST /api/tables → asigna una mesa (solo admin)
 export async function POST(request: NextRequest) {
-  if (!isAdmin(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
   }
 
   try {
@@ -157,8 +144,8 @@ export async function POST(request: NextRequest) {
 
 // PATCH /api/tables → toggle manual libre/ocupado (solo admin)
 export async function PATCH(request: NextRequest) {
-  if (!isAdmin(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
   }
 
   try {
@@ -202,8 +189,8 @@ export async function PATCH(request: NextRequest) {
 // DELETE /api/tables?tournamentId=X&tableNumber=Y  → libera por número de mesa
 // DELETE /api/tables?tournamentId=X&matchId=Y&matchType=Z → libera por partido
 export async function DELETE(request: NextRequest) {
-  if (!isAdmin(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse()
   }
 
   const { searchParams } = new URL(request.url)

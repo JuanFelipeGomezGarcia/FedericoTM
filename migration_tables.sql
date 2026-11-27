@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS table_assignments (
   group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
   group_name VARCHAR(100),
   match_id INTEGER NOT NULL,
-  match_type VARCHAR(20) DEFAULT 'round-robin' CHECK (match_type IN ('round-robin', 'elimination')),
+  match_type VARCHAR(20) DEFAULT 'round-robin' CHECK (match_type IN ('round-robin', 'elimination', 'manual')),
   p1_name VARCHAR(255),
   p2_name VARCHAR(255),
   assigned_at TIMESTAMPTZ DEFAULT NOW(),

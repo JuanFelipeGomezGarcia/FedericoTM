@@ -55,9 +55,13 @@ export default function AdminPage() {
     setCreatingTournament(true)
     setFormError('')
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/tournaments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(newTournament),
       })
       if (res.ok) {
@@ -78,12 +82,17 @@ export default function AdminPage() {
     setSavingCategory(true)
     setFormError('')
     try {
+      const token = localStorage.getItem('admin-token')
       const res = await fetch('/api/categories', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           tournament_id: createdTournamentId,
           name: values.name,
+          format: values.format,
           players: values.players,
           players_per_group: parseInt(values.players_per_group, 10),
           qualified_per_group: parseInt(values.qualified_per_group, 10),
