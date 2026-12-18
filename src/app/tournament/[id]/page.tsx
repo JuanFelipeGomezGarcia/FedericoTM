@@ -9,6 +9,7 @@ import ThemeToggle from '@/components/ThemeToggle'
 import LightBackground from '@/components/LightBackground'
 import Logo from '@/components/Logo'
 import TableStatus from '@/components/TableStatus'
+import TournamentPlayerSearch from '@/components/TournamentPlayerSearch'
 import CategoryCreationForm, { CategoryDraft } from '@/components/CategoryCreationForm'
 
 interface Tournament {
@@ -22,7 +23,7 @@ interface Category {
   id: number
   tournament_id: number
   name: string
-  format?: 'groups' | 'bracket'
+  format?: 'groups' | 'bracket' | 'federico50'
   players_per_group: number
   qualified_per_group: number
   is_finished: boolean
@@ -159,7 +160,7 @@ export default function TournamentPage() {
   const finishedCount = categories.filter(c => c.is_finished).length
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background relative isolate">
       <LightBackground />
       {/* Header */}
       <header className="page-header relative z-40">
@@ -304,6 +305,11 @@ export default function TournamentPage() {
                         <span className="text-muted-foreground">Formato</span>
                         <span className="font-semibold text-cyan-400">Llave directa (ITTF)</span>
                       </div>
+                    ) : cat.format === 'federico50' ? (
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">Jugadores por grupo</span>
+                        <span className="font-semibold text-foreground">{cat.players_per_group}</span>
+                      </div>
                     ) : (
                       <>
                         <div className="flex items-center justify-between text-xs">
@@ -382,6 +388,8 @@ export default function TournamentPage() {
           </div>
         </div>
       )}
+
+      <TournamentPlayerSearch tournamentId={tournamentId} />
     </div>
   )
 }

@@ -49,6 +49,8 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Category is finished' }, { status: 403 })
     }
 
+    const tier = match.bracket_tier || 'main'
+
     await client.query('BEGIN')
 
     await client.query(
@@ -56,7 +58,7 @@ export async function PUT(request: NextRequest) {
       [winner_id, id]
     )
 
-    await advanceWinner(match.category_id, match.round, match.match_number, winner_id, client)
+    await advanceWinner(match.category_id, match.round, match.match_number, winner_id, client, tier)
 
     const finalCheck = await client.query(
       'SELECT next_match_number FROM elimination_matches WHERE id = $1',
@@ -65,18 +67,25 @@ export async function PUT(request: NextRequest) {
     const isFinal = !finalCheck.rows[0]?.next_match_number
 
     if (isFinal) {
-      await client.query('UPDATE categories SET is_finished = true WHERE id = $1', [match.category_id])
+      // Solo finalizar la categoría cuando TODAS sus llaves (ej. B, C y D en Federico 50) hayan terminado su final
+      const remainingFinals = await client.query(
+        'SELECT COUNT(*) AS remaining FROM elimination_matches WHERE category_id = $1 AND next_match_number IS NULL AND winner_id IS NULL',
+        [match.category_id]
+      )
+      if (parseInt(remainingFinals.rows[0]?.remaining ?? '0', 10) === 0) {
+        await client.query('UPDATE categories SET is_finished = true WHERE id = $1', [match.category_id])
 
-      const tournamentRes = await client.query('SELECT tournament_id FROM categories WHERE id = $1', [match.category_id])
-      const tournamentId = tournamentRes.rows[0]?.tournament_id
-      if (tournamentId) {
-        const allRes = await client.query(
-          'SELECT COUNT(*) as total, COUNT(CASE WHEN is_finished THEN 1 END) as finished FROM categories WHERE tournament_id = $1',
-          [tournamentId]
-        )
-        const { total, finished } = allRes.rows[0]
-        if (parseInt(total, 10) > 0 && parseInt(total, 10) === parseInt(finished, 10)) {
-          await client.query("UPDATE tournaments SET status = 'Finalizado' WHERE id = $1", [tournamentId])
+        const tournamentRes = await client.query('SELECT tournament_id FROM categories WHERE id = $1', [match.category_id])
+        const tournamentId = tournamentRes.rows[0]?.tournament_id
+        if (tournamentId) {
+          const allRes = await client.query(
+            'SELECT COUNT(*) as total, COUNT(CASE WHEN is_finished THEN 1 END) as finished FROM categories WHERE tournament_id = $1',
+            [tournamentId]
+          )
+          const { total, finished } = allRes.rows[0]
+          if (parseInt(total, 10) > 0 && parseInt(total, 10) === parseInt(finished, 10)) {
+            await client.query("UPDATE tournaments SET status = 'Finalizado' WHERE id = $1", [tournamentId])
+          }
         }
       }
     }

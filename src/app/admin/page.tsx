@@ -362,8 +362,16 @@ export default function AdminPage() {
                       </div>
                       <div className="flex items-center gap-3 text-xs text-muted-foreground">
                         <span>{count} jugadores</span>
-                        <span>{cat.players_per_group}/grupo</span>
-                        <span>{cat.qualified_per_group} clasifican</span>
+                        {cat.format === 'bracket' ? (
+                          <span>Llave directa</span>
+                        ) : cat.format === 'federico50' ? (
+                          <span>4/grupo · 3 llaves (B/C/D)</span>
+                        ) : (
+                          <>
+                            <span>{cat.players_per_group}/grupo</span>
+                            <span>{cat.qualified_per_group} clasifican</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   )

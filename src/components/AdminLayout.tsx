@@ -158,7 +158,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen bg-background flex flex-col relative isolate">
       <LightBackground />
       {/* Top nav */}
       <header className="page-header">

@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const assignments: Record<number, any> = {}
     for (const row of aRes.rows) {
       assignments[row.table_number] = {
-        categoryId: String(row.category_id),
+        categoryId: row.category_id != null ? String(row.category_id) : '',
         categoryName: row.category_name,
         groupId: row.group_id,
         groupName: row.group_name,
@@ -43,6 +43,16 @@ export async function GET(request: NextRequest) {
   }
 }
 
+function normalizePlayerName(name: string | null | undefined): string {
+  const cleaned = (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return cleaned === '?' ? '' : cleaned
+}
+
 // POST /api/tables → asigna una mesa (solo admin)
 export async function POST(request: NextRequest) {
   if (!isAdminRequest(request)) {
@@ -60,47 +70,69 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Verificar conflicto: ¿alguno de los jugadores ya está en otra mesa? ──
-    // Comparamos por nombre (case-insensitive) asumiendo que el mismo nombre = misma persona
+    // Comparamos por nombre normalizado (sin distinción de mayúsculas, tildes ni espacios extra)
     if (p1Name || p2Name) {
       const existingAssignments = await pool.query(
-        `SELECT table_number, p1_name, p2_name, match_id, match_type
+        `SELECT table_number, p1_name, p2_name, match_id, match_type, category_name, group_name
          FROM table_assignments
          WHERE tournament_id = $1
-           AND match_type != 'manual'`,
+           AND match_type != 'manual'
+         ORDER BY table_number ASC`,
         [tournamentId]
       )
+
+      const candidatePlayers = [p1Name, p2Name]
+        .filter((n): n is string => typeof n === 'string' && normalizePlayerName(n).length > 0)
+        .map((raw) => ({ raw: raw.trim(), norm: normalizePlayerName(raw) }))
+
+      const conflicts: Array<{
+        player: string
+        tableNumber: number
+        categoryName: string | null
+        groupName: string | null
+      }> = []
+      const seenNorms = new Set<string>()
 
       for (const row of existingAssignments.rows) {
         // Ignorar si es la misma asignación de este partido (reasignación de mesa)
         if (Number(row.match_id) === Number(matchId) && row.match_type === (matchType || 'round-robin')) continue
 
         const existingNames = [
-          (row.p1_name || '').trim().toLowerCase(),
-          (row.p2_name || '').trim().toLowerCase()
-        ]
-        const newNames = [
-          (p1Name || '').trim().toLowerCase(),
-          (p2Name || '').trim().toLowerCase()
-        ]
+          normalizePlayerName(row.p1_name),
+          normalizePlayerName(row.p2_name)
+        ].filter(Boolean)
 
-        for (const newName of newNames) {
-          if (!newName) continue
-          if (existingNames.includes(newName)) {
-            // Encontramos conflicto
-            const conflictingPlayer = [p1Name, p2Name].find(
-              n => (n || '').trim().toLowerCase() === newName
-            )
-            return NextResponse.json(
-              {
-                error: 'conflict',
-                message: `${conflictingPlayer} ya está jugando en la Mesa ${row.table_number}. No se puede asignar esta mesa.`,
-                player: conflictingPlayer,
-                conflictTable: row.table_number
-              },
-              { status: 409 }
-            )
+        for (const candidate of candidatePlayers) {
+          if (seenNorms.has(candidate.norm)) continue
+          if (existingNames.includes(candidate.norm)) {
+            seenNorms.add(candidate.norm)
+            conflicts.push({
+              player: candidate.raw,
+              tableNumber: row.table_number,
+              categoryName: row.category_name || null,
+              groupName: row.group_name || null,
+            })
           }
         }
+      }
+
+      if (conflicts.length > 0) {
+        const message =
+          conflicts.length === 1
+            ? `${conflicts[0].player} ya está jugando en la Mesa ${conflicts[0].tableNumber}.`
+            : conflicts.map((c) => `${c.player} (Mesa ${c.tableNumber})`).join(' y ') +
+              ' ya están jugando en otra mesa.'
+
+        return NextResponse.json(
+          {
+            error: 'conflict',
+            message,
+            player: conflicts[0].player,
+            conflictTable: conflicts[0].tableNumber,
+            conflicts,
+          },
+          { status: 409 }
+        )
       }
     }
 

@@ -10,11 +10,15 @@ export async function POST(request: NextRequest) {
 
   const client = await pool.connect()
   try {
-    const { categoryId, playerName } = await request.json()
+    const { categoryId, playerName, bracketTier } = await request.json()
+    const tier =
+      bracketTier === 'B' || bracketTier === 'C' || bracketTier === 'D'
+        ? bracketTier
+        : 'main'
 
     const winnersRes = await client.query(
-      'SELECT id FROM elimination_matches WHERE category_id = $1 AND winner_id IS NOT NULL AND bye = false',
-      [categoryId]
+      'SELECT id FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND winner_id IS NOT NULL AND bye = false',
+      [categoryId, tier]
     )
     if (winnersRes.rows.length > 0) {
       return NextResponse.json({ error: 'Cannot add players once results are recorded' }, { status: 400 })
@@ -29,8 +33,8 @@ export async function POST(request: NextRequest) {
     const newPlayerId = playerRes.rows[0].id
 
     const r1MatchesRes = await client.query(
-      'SELECT id, player1_id, player2_id, match_number FROM elimination_matches WHERE category_id = $1 AND round = 1 ORDER BY match_number',
-      [categoryId]
+      'SELECT id, player1_id, player2_id, match_number FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = 1 ORDER BY match_number',
+      [categoryId, tier]
     )
     const r1Matches = r1MatchesRes.rows
     const bracketSize = r1Matches.length * 2
@@ -65,17 +69,17 @@ export async function POST(request: NextRequest) {
         const isP1 = targetMatch.match_number % 2 === 1
         const nfield = isP1 ? 'player1_id' : 'player2_id'
         await client.query(
-          `UPDATE elimination_matches SET ${nfield} = NULL WHERE category_id = $1 AND round = 2 AND match_number = $2`,
-          [categoryId, nmn]
+          `UPDATE elimination_matches SET ${nfield} = NULL WHERE category_id = $1 AND bracket_tier = $2 AND round = 2 AND match_number = $3`,
+          [categoryId, tier, nmn]
         )
       }
     } else {
       const currentPlayersRes = await client.query(
         `SELECT em.round, em.match_number, em.player1_id, em.player2_id
          FROM elimination_matches em
-         WHERE em.category_id = $1 AND em.round = 1
+         WHERE em.category_id = $1 AND em.bracket_tier = $2 AND em.round = 1
          ORDER BY em.match_number`,
-        [categoryId]
+        [categoryId, tier]
       )
 
       const currentR1 = currentPlayersRes.rows
@@ -97,7 +101,10 @@ export async function POST(request: NextRequest) {
         curBracketSize + 1
       seedToPlayer.set(nextSeed, newPlayerId)
 
-      await client.query('DELETE FROM elimination_matches WHERE category_id = $1', [categoryId])
+      await client.query(
+        'DELETE FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2',
+        [categoryId, tier]
+      )
 
       const hasNextRound = Math.log2(newBracketSize) > 1
       for (let i = 0; i < newBracketSize / 2; i++) {
@@ -108,8 +115,8 @@ export async function POST(request: NextRequest) {
         const isMatchBye = !p1 || !p2
         const nextMatchNumber = hasNextRound ? Math.floor(i / 2) + 1 : null
         await client.query(
-          'INSERT INTO elimination_matches (category_id, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [categoryId, 1, i + 1, p1, p2, isMatchBye, nextMatchNumber]
+          'INSERT INTO elimination_matches (category_id, bracket_tier, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [categoryId, tier, 1, i + 1, p1, p2, isMatchBye, nextMatchNumber]
         )
       }
 
@@ -118,21 +125,21 @@ export async function POST(request: NextRequest) {
         const matchesInRound = newBracketSize / Math.pow(2, r)
         for (let m = 1; m <= matchesInRound; m++) {
           await client.query(
-            'INSERT INTO elimination_matches (category_id, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-            [categoryId, r, m, null, null, false, r < numRounds ? Math.ceil(m / 2) : null]
+            'INSERT INTO elimination_matches (category_id, bracket_tier, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+            [categoryId, tier, r, m, null, null, false, r < numRounds ? Math.ceil(m / 2) : null]
           )
         }
       }
 
       const byeMatches = await client.query(
-        'SELECT * FROM elimination_matches WHERE category_id = $1 AND round = 1 AND bye = true',
-        [categoryId]
+        'SELECT * FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = 1 AND bye = true',
+        [categoryId, tier]
       )
       for (const bm of byeMatches.rows) {
         const winnerId = bm.player1_id || bm.player2_id
         if (winnerId) {
           await client.query('UPDATE elimination_matches SET winner_id = $1 WHERE id = $2', [winnerId, bm.id])
-          await advanceWinner(categoryId, 1, bm.match_number, winnerId, client)
+          await advanceWinner(categoryId, 1, bm.match_number, winnerId, client, tier)
         }
       }
     }

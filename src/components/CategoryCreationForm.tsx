@@ -1,9 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertCircle, GitBranch, Layers, Plus } from 'lucide-react'
+import { AlertCircle, GitBranch, Layers, Plus, Trophy } from 'lucide-react'
 
-export type CategoryFormat = 'groups' | 'bracket'
+export type CategoryFormat = 'groups' | 'bracket' | 'federico50'
 
 export interface CategoryDraft {
   name: string
@@ -72,7 +72,7 @@ export default function CategoryCreationForm({
 
         <div>
           <label className="block text-sm font-medium text-muted-foreground mb-1.5">Formato de competencia</label>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => setValues({ ...values, format: 'groups' })}
@@ -82,7 +82,7 @@ export default function CategoryCreationForm({
                   : 'bg-secondary/40 border-border/50 text-muted-foreground hover:text-foreground'
               }`}
             >
-              <Layers className="w-4 h-4" />
+              <Layers className="w-4 h-4 shrink-0" />
               Cuadros (Grupos)
             </button>
             <button
@@ -94,10 +94,27 @@ export default function CategoryCreationForm({
                   : 'bg-secondary/40 border-border/50 text-muted-foreground hover:text-foreground'
               }`}
             >
-              <GitBranch className="w-4 h-4" />
+              <GitBranch className="w-4 h-4 shrink-0" />
               Llave Directa (ITTF)
             </button>
+            <button
+              type="button"
+              onClick={() => setValues({ ...values, format: 'federico50', players_per_group: '4', qualified_per_group: '4' })}
+              className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+                values.format === 'federico50'
+                  ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-400'
+                  : 'bg-secondary/40 border-border/50 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Trophy className="w-4 h-4 shrink-0" />
+              Federico 50
+            </button>
           </div>
+          {values.format === 'federico50' && (
+            <p className="text-xs text-muted-foreground mt-2 px-3 py-2 rounded-lg bg-cyan-500/5 border border-cyan-500/20">
+              Cuadros de 4 jugadores (de 3 si sobra). Al cerrar grupos genera 3 llaves: <span className="text-foreground font-medium">1º → Llave B</span>, <span className="text-foreground font-medium">2º y 3º → Llave C</span> y <span className="text-foreground font-medium">4º → Llave D</span>.
+            </p>
+          )}
         </div>
 
         {values.format === 'groups' && (
@@ -147,7 +164,9 @@ export default function CategoryCreationForm({
           <p className="text-xs text-muted-foreground mt-1.5">
             {values.format === 'bracket'
               ? 'Un participante por línea, ordenados por ranking (1º = Seed 1, 2º = Seed 2). Se armará la llave directa según reglas ITTF.'
-              : 'Un participante por línea, ordenados por nivel (el primero es el mejor)'}
+              : values.format === 'federico50'
+                ? 'Un participante por línea, ordenados por nivel (el primero es el mejor). Se armarán cuadros de 4 jugadores (o 3 si sobra).'
+                : 'Un participante por línea, ordenados por nivel (el primero es el mejor)'}
           </p>
         </div>
 

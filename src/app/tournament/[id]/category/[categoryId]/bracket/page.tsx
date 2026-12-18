@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -9,6 +9,7 @@ import ThemeToggle from '@/components/ThemeToggle'
 import LightBackground from '@/components/LightBackground'
 import Logo from '@/components/Logo'
 import TableStatus from '@/components/TableStatus'
+import TableConflictModal, { TableConflictState } from '@/components/TableConflictModal'
 import { cn } from '@/lib/utils'
 import {
   DndContext,
@@ -22,6 +23,7 @@ import {
 
 interface Match {
   id: number
+  bracket_tier?: string
   round: number
   match_number: number
   player1_id: number | null
@@ -75,8 +77,34 @@ export default function BracketPage() {
   const [tablesCount, setTablesCount] = useState<number>(0)
   const [tableAssignments, setTableAssignments] = useState<Record<number, any>>({})
   const [tableUpdateTrigger, setTableUpdateTrigger] = useState(0) // tableNumber -> { ... }
+  const [tableConflict, setTableConflict] = useState<TableConflictState | null>(null)
   const [categoryName, setCategoryName] = useState<string>('')
-  const [categoryFormat, setCategoryFormat] = useState<'groups' | 'bracket'>('groups')
+  const [categoryFormat, setCategoryFormat] = useState<'groups' | 'bracket' | 'federico50'>('groups')
+  const [activeTier, setActiveTier] = useState<'main' | 'B' | 'C' | 'D'>('main')
+  const initializedTierRef = useRef(false)
+
+  // Multi-tier support (Llave B, Llave C, Llave D)
+  const isMultiTier = useMemo(
+    () =>
+      categoryFormat === 'federico50' ||
+      matches.some((m) => m.bracket_tier === 'B' || m.bracket_tier === 'C' || m.bracket_tier === 'D'),
+    [categoryFormat, matches]
+  )
+
+  const availableTiers = useMemo((): Array<'main' | 'B' | 'C' | 'D'> => {
+    if (!isMultiTier) return ['main']
+    const order: Array<'B' | 'C' | 'D'> = ['B', 'C', 'D']
+    const present = order.filter((t) => matches.some((m) => m.bracket_tier === t))
+    return present.length > 0 ? present : ['B']
+  }, [isMultiTier, matches])
+
+  const activeMatches = useMemo(() => {
+    if (!isMultiTier) return matches
+    return matches.filter((m) => m.bracket_tier === activeTier)
+  }, [matches, isMultiTier, activeTier])
+
+  const rounds = useMemo(() => Array.from(new Set(activeMatches.map(m => m.round))).sort((a, b) => a - b), [activeMatches])
+  const totalRounds = rounds.length
 
   const eliminationRoundLabel = (round: number, totalRounds: number) => {
     const fromEnd = totalRounds - round
@@ -136,13 +164,14 @@ export default function BracketPage() {
   const assignTable = async (tableNumber: number, match: Match) => {
     const token = localStorage.getItem('admin-token')
     if (!token) return
+    setTableConflict(null)
     if (tableNumber <= 0) {
       await fetch(`/api/tables?tournamentId=${tournamentId}&matchId=${match.id}&matchType=elimination`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       })
     } else {
-      await fetch('/api/tables', {
+      const res = await fetch('/api/tables', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -151,13 +180,34 @@ export default function BracketPage() {
           categoryId,
           categoryName: categoryName || null,
           groupId: null,
-          groupName: match.round ? eliminationRoundLabel(match.round, totalRounds) : null,
+          groupName: (() => {
+            const rLabel = match.round ? eliminationRoundLabel(match.round, totalRounds) : null
+            if (isMultiTier) {
+              return rLabel ? `Llave ${activeTier} · ${rLabel}` : `Llave ${activeTier}`
+            }
+            return rLabel
+          })(),
           matchId: match.id,
           matchType: 'elimination',
           p1Name: match.player1_name || '?',
           p2Name: match.player2_name || '?'
         })
       })
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}))
+        const conflicts =
+          Array.isArray(data.conflicts) && data.conflicts.length > 0
+            ? data.conflicts
+            : data.player && data.conflictTable
+              ? [{ player: data.player, tableNumber: data.conflictTable }]
+              : []
+        setTableConflict({
+          message: data.message || 'Conflicto: un jugador ya está jugando en otra mesa.',
+          conflicts,
+        })
+        fetchTables()
+        return
+      }
     }
     fetchTables()
     setTableUpdateTrigger(prev => prev + 1)
@@ -197,7 +247,13 @@ export default function BracketPage() {
         if (res.ok) {
           const data = await res.json()
           setCategoryName(data.name || '')
-          setCategoryFormat(data.format === 'bracket' ? 'bracket' : 'groups')
+          setCategoryFormat(
+            data.format === 'bracket'
+              ? 'bracket'
+              : data.format === 'federico50'
+                ? 'federico50'
+                : 'groups'
+          )
         }
       } catch (e) {
         console.error('Error fetching category', e)
@@ -230,15 +286,53 @@ export default function BracketPage() {
     }
   }
 
-  // Bracket dimensions and calculations
-  const rounds = useMemo(() => Array.from(new Set(matches.map(m => m.round))).sort((a, b) => a - b), [matches])
-  const totalRounds = rounds.length
-  const finalMatch = useMemo(() => matches.find(m => m.round === totalRounds && m.match_number === 1), [matches, totalRounds])
+  useEffect(() => {
+    if (!isMultiTier) {
+      setActiveTier('main')
+      return
+    }
+    if (!initializedTierRef.current && matches.length > 0) {
+      initializedTierRef.current = true
+      const urlTier = new URLSearchParams(window.location.search).get('tier')?.toUpperCase()
+      if (urlTier && availableTiers.includes(urlTier as 'B' | 'C' | 'D')) {
+        setActiveTier(urlTier as 'B' | 'C' | 'D')
+        return
+      }
+    }
+    if (!availableTiers.includes(activeTier)) {
+      setActiveTier(availableTiers[0])
+    }
+  }, [isMultiTier, availableTiers, activeTier, matches.length])
+
+  useEffect(() => {
+    if (!isMultiTier) return
+    const handleTierEvent = (e: Event) => {
+      const tier = (e as CustomEvent<string>).detail?.toUpperCase()
+      if (tier && availableTiers.includes(tier as 'B' | 'C' | 'D')) {
+        setActiveTier(tier as 'B' | 'C' | 'D')
+        setConfirmingSlot(null)
+      }
+    }
+    window.addEventListener('bracket-tier-change', handleTierEvent)
+    return () => window.removeEventListener('bracket-tier-change', handleTierEvent)
+  }, [isMultiTier, availableTiers])
+
+  const selectTier = (tier: 'main' | 'B' | 'C' | 'D') => {
+    setActiveTier(tier)
+    setConfirmingSlot(null)
+    if (tier !== 'main') {
+      window.history.replaceState(null, '', `?tier=${tier}`)
+    }
+  }
+
+  // Bracket calculations (scoped to active tier)
+  const finalMatch = useMemo(() => activeMatches.find(m => m.round === totalRounds && m.match_number === 1), [activeMatches, totalRounds])
   const isFinished = !!finalMatch?.winner_id
+  const isSingleAutoChampion = activeMatches.length === 1 && activeMatches[0]?.bye && !!activeMatches[0]?.winner_id
 
   // Dragging logic
-  const someWinnerExists = useMemo(() => matches.some(m => !m.bye && !!m.winner_id), [matches])
-  const canDrag = isAdmin && !someWinnerExists
+  const someWinnerExists = useMemo(() => activeMatches.some(m => !m.bye && !!m.winner_id), [activeMatches])
+  const canDrag = isAdmin && !someWinnerExists && !isSingleAutoChampion
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event
@@ -282,7 +376,7 @@ export default function BracketPage() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ categoryId, playerName: newPlayerName })
+        body: JSON.stringify({ categoryId, playerName: newPlayerName, bracketTier: activeTier })
       })
       if (res.ok) {
         setMatches(await res.json())
@@ -299,7 +393,10 @@ export default function BracketPage() {
   }
 
   const reshuffleBracket = async () => {
-    if (!window.confirm("¿Estás seguro de que deseas reordenar las llaves? Se volverán a sortear al azar las posiciones no fijas y se borrará el orden actual.")) {
+    const confirmMsg = isMultiTier
+      ? `¿Estás seguro de que deseas reordenar la Llave ${activeTier}? Se volverán a sortear al azar las posiciones no fijas y se borrará el orden actual de esta llave.`
+      : "¿Estás seguro de que deseas reordenar las llaves? Se volverán a sortear al azar las posiciones no fijas y se borrará el orden actual."
+    if (!window.confirm(confirmMsg)) {
       return
     }
     setSwapping(true)
@@ -311,7 +408,7 @@ export default function BracketPage() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ categoryId })
+        body: JSON.stringify({ categoryId, ...(isMultiTier ? { bracketTier: activeTier } : {}) })
       })
       if (res.ok) {
         fetchMatches() // Refetch matches to update the view
@@ -327,13 +424,11 @@ export default function BracketPage() {
   }
 
   useEffect(() => {
-    if (isFinished) {
-      setShowRanking(true)
-    }
-  }, [isFinished])
+    setShowRanking(isFinished)
+  }, [isFinished, activeTier])
 
   const finalRanking = useMemo((): RankedPlayer[] => {
-    if (!isFinished || matches.length === 0) return []
+    if (!isFinished || activeMatches.length === 0) return []
 
     const ranking: Record<number, RankedPlayer> = {}
 
@@ -349,7 +444,7 @@ export default function BracketPage() {
       }
 
       for (let r = totalRounds - 1; r >= 1; r--) {
-        const roundMatches = matches.filter(m => m.round === r)
+        const roundMatches = activeMatches.filter(m => m.round === r)
         roundMatches.forEach(m => {
           if (!m.winner_id || m.bye) return
           const winnerRank = Object.values(ranking).find(rp => rp.id === m.winner_id)?.rank
@@ -366,6 +461,12 @@ export default function BracketPage() {
     }
 
     const eliminationRanked = Object.values(ranking).sort((a, b) => a.rank - b.rank)
+
+    // En categorías multi-llave (B/C/D), el Cuadro de Honor de cada llave muestra solo sus propios participantes
+    if (isMultiTier) {
+      return eliminationRanked
+    }
+
     const eliminationIds = new Set(eliminationRanked.map(p => p.id))
     const playerToRankMap = new Map<number, number>()
     eliminationRanked.forEach(p => playerToRankMap.set(p.id, p.rank))
@@ -416,19 +517,19 @@ export default function BracketPage() {
     })
 
     return finalRankingResult
-  }, [isFinished, matches, finalMatch, totalRounds, standings])
+  }, [isFinished, activeMatches, finalMatch, totalRounds, standings, isMultiTier])
 
   const matchY = useMemo(() => {
     const result: Record<number, Record<number, number>> = {}
-    if (matches.length === 0) return result
-    const r1 = matches.filter(m => m.round === 1).sort((a, b) => a.match_number - b.match_number)
+    if (activeMatches.length === 0) return result
+    const r1 = activeMatches.filter(m => m.round === 1).sort((a, b) => a.match_number - b.match_number)
     result[1] = {}
     r1.forEach((m, i) => {
       result[1][m.match_number] = PADDING + LABEL_H + i * (CARD_H + BASE_GAP)
     })
     for (let r = 2; r <= totalRounds; r++) {
       result[r] = {}
-      const rMatches = matches.filter(m => m.round === r).sort((a, b) => a.match_number - b.match_number)
+      const rMatches = activeMatches.filter(m => m.round === r).sort((a, b) => a.match_number - b.match_number)
       rMatches.forEach(m => {
         const c1 = result[r - 1]?.[m.match_number * 2 - 1]
         const c2 = result[r - 1]?.[m.match_number * 2]
@@ -440,7 +541,7 @@ export default function BracketPage() {
       })
     }
     return result
-  }, [matches, totalRounds])
+  }, [activeMatches, totalRounds])
 
   if (matches.length === 0) {
     return (
@@ -466,7 +567,7 @@ export default function BracketPage() {
 
   return (
     <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-      <div className="min-h-screen bg-background">
+      <div className="min-h-screen bg-background relative isolate">
         <LightBackground />
         <header className="page-header">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
@@ -542,7 +643,9 @@ export default function BracketPage() {
                   <UserPlus className="w-6 h-6 text-cyan-400" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-foreground">Agregar Participante</h3>
+                  <h3 className="text-xl font-bold text-foreground">
+                    {isMultiTier ? `Agregar Participante — Llave ${activeTier}` : 'Agregar Participante'}
+                  </h3>
                   <p className="text-xs text-muted-foreground">El cuadro se expandirá automáticamente si es necesario.</p>
                 </div>
               </div>
@@ -583,13 +686,56 @@ export default function BracketPage() {
 
         <TableStatus tournamentId={tournamentId} isAdmin={isAdmin} updateTrigger={tableUpdateTrigger} />
 
+        {/* Modal de conflicto de mesa (solo admin) */}
+        {isAdmin && (
+          <TableConflictModal
+            conflict={tableConflict}
+            onClose={() => setTableConflict(null)}
+          />
+        )}
+
         {/* Modal Matriz de Cuadros */}
         {showBracketMatrix && (
           <BracketMatrixModal
-            matches={matches}
+            matches={activeMatches}
             standings={standings}
             onClose={() => setShowBracketMatrix(false)}
           />
+        )}
+
+        {/* Pestañas de Llaves (Llave B | Llave C | Llave D) */}
+        {isMultiTier && availableTiers.length > 0 && (
+          <div className="border-b border-border/40 bg-background/60 backdrop-blur-sm">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-center sm:justify-start gap-2 overflow-x-auto">
+              {availableTiers.map((tier) => {
+                const tierMatches = matches.filter((m) => m.bracket_tier === tier)
+                const tierMaxRound = tierMatches.reduce((max, m) => Math.max(max, m.round), 0)
+                const tierFinal = tierMatches.find((m) => m.round === tierMaxRound && m.match_number === 1)
+                const tierFinished = !!tierFinal?.winner_id
+                const isSelected = activeTier === tier
+
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => selectTier(tier)}
+                    className={cn(
+                      'inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all whitespace-nowrap',
+                      isSelected
+                        ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-400 shadow-lg shadow-cyan-500/10'
+                        : 'bg-secondary/50 border-border/60 text-muted-foreground hover:text-foreground hover:bg-secondary'
+                    )}
+                  >
+                    <Trophy className={cn('w-3.5 h-3.5', isSelected ? 'text-cyan-400' : 'text-muted-foreground')} />
+                    <span>Llave {tier}</span>
+                    {tierFinished && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" title="Finalizada" />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         )}
 
         <main className={cn("py-8 px-4 overflow-auto transition-opacity", swapping && "opacity-50 pointer-events-none")}>
@@ -597,25 +743,47 @@ export default function BracketPage() {
             <div className="max-w-5xl mx-auto mb-16 animate-fade-in text-center">
               <div className="flex flex-col items-center mb-10">
                 <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 text-sm font-bold mb-4">
-                  <Trophy className="w-4 h-4" /> RANKING FINAL
+                  <Trophy className="w-4 h-4" /> {isMultiTier ? `RANKING FINAL · LLAVE ${activeTier}` : 'RANKING FINAL'}
                 </div>
-                <h2 className="text-3xl sm:text-4xl font-black gradient-text uppercase tracking-tight">Cuadro de Honor</h2>
+                <h2 className="text-3xl sm:text-4xl font-black gradient-text uppercase tracking-tight">
+                  {isMultiTier ? `Cuadro de Honor — Llave ${activeTier}` : 'Cuadro de Honor'}
+                </h2>
+                {isSingleAutoChampion && (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Campeón automático (único clasificado en esta llave)
+                  </p>
+                )}
               </div>
               
               <div className="relative px-4 pb-12">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-end max-w-4xl mx-auto">
-                  <div className="order-2 md:order-1 flex flex-col items-center group stagger-1 animate-slide-in">
-                    <div className="relative w-full glass-card p-6 flex flex-col items-center border-slate-400/30 bg-slate-400/5 hover:bg-slate-400/10 transition-all duration-300">
-                      <div className="absolute -top-4 bg-slate-400 text-slate-900 w-8 h-8 rounded-full flex items-center justify-center font-bold shadow-lg">2</div>
-                      <Medal className="w-10 h-10 text-slate-400 mb-3" />
-                      <span className="text-lg font-bold text-foreground text-center line-clamp-1">{finalRanking[1]?.name}</span>
-                      <span className="text-xs text-muted-foreground uppercase tracking-widest mt-1">Subcampeón</span>
+                <div className={cn(
+                  "grid gap-6 items-end max-w-4xl mx-auto",
+                  finalRanking.length === 1
+                    ? "grid-cols-1 max-w-sm"
+                    : finalRanking.length === 2
+                      ? "grid-cols-1 md:grid-cols-2 max-w-2xl"
+                      : "grid-cols-1 md:grid-cols-3"
+                )}>
+                  {finalRanking[1] && (
+                    <div className="order-2 md:order-1 flex flex-col items-center group stagger-1 animate-slide-in">
+                      <div className="relative w-full glass-card p-6 flex flex-col items-center border-slate-400/30 bg-slate-400/5 hover:bg-slate-400/10 transition-all duration-300">
+                        <div className="absolute -top-4 bg-slate-400 text-slate-900 w-8 h-8 rounded-full flex items-center justify-center font-bold shadow-lg">2</div>
+                        <Medal className="w-10 h-10 text-slate-400 mb-3" />
+                        <span className="text-lg font-bold text-foreground text-center line-clamp-1">{finalRanking[1]?.name}</span>
+                        <span className="text-xs text-muted-foreground uppercase tracking-widest mt-1">Subcampeón</span>
+                      </div>
+                      <div className="w-full h-12 bg-gradient-to-t from-slate-400/20 to-transparent mt-2 rounded-b-xl" />
                     </div>
-                    <div className="w-full h-12 bg-gradient-to-t from-slate-400/20 to-transparent mt-2 rounded-b-xl" />
-                  </div>
+                  )}
 
-                  <div className="order-1 md:order-2 flex flex-col items-center group animate-slide-in">
-                    <div className="relative w-full glass-card p-8 flex flex-col items-center border-yellow-500/50 bg-yellow-500/5 hover:bg-yellow-500/10 transition-all duration-300 shadow-xl shadow-yellow-500/10" style={{ transform: 'translateY(-15%)' }}>
+                  <div className={cn(
+                    "flex flex-col items-center group animate-slide-in",
+                    finalRanking.length >= 3 ? "order-1 md:order-2" : "order-1"
+                  )}>
+                    <div
+                      className="relative w-full glass-card p-8 flex flex-col items-center border-yellow-500/50 bg-yellow-500/5 hover:bg-yellow-500/10 transition-all duration-300 shadow-xl shadow-yellow-500/10"
+                      style={finalRanking.length >= 2 ? { transform: 'translateY(-15%)' } : undefined}
+                    >
                       <div className="absolute -top-6 bg-yellow-500 text-yellow-950 w-12 h-12 rounded-full flex items-center justify-center font-bold shadow-xl border-4 border-background text-xl">1</div>
                       <Crown className="w-14 h-14 text-yellow-500 mb-4 animate-bounce" />
                       <span className="text-2xl font-black text-foreground text-center line-clamp-1">{finalRanking[0]?.name}</span>
@@ -624,19 +792,27 @@ export default function BracketPage() {
                     <div className="w-full h-20 bg-gradient-to-t from-yellow-500/30 to-transparent mt-2 rounded-b-xl" />
                   </div>
 
-                  <div className="order-3 md:order-3 flex flex-col items-center group stagger-2 animate-slide-in">
-                    <div className="relative w-full glass-card p-6 flex flex-col items-center border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10 transition-all duration-300">
-                      <div className="absolute -top-4 bg-amber-500 text-amber-950 w-8 h-8 rounded-full flex items-center justify-center font-bold shadow-lg">3</div>
-                      <Award className="w-10 h-10 text-amber-500 mb-3" />
-                      <div className="flex items-center justify-center gap-1.5 w-full flex-wrap">
-                        <span className="text-sm font-bold text-foreground">{finalRanking[2]?.name}</span>
-                        <span className="text-muted-foreground">-</span>
-                        <span className="text-sm font-bold text-foreground">{finalRanking[3]?.name}</span>
+                  {finalRanking[2] && (
+                    <div className="order-3 md:order-3 flex flex-col items-center group stagger-2 animate-slide-in">
+                      <div className="relative w-full glass-card p-6 flex flex-col items-center border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10 transition-all duration-300">
+                        <div className="absolute -top-4 bg-amber-500 text-amber-950 w-8 h-8 rounded-full flex items-center justify-center font-bold shadow-lg">3</div>
+                        <Award className="w-10 h-10 text-amber-500 mb-3" />
+                        <div className="flex items-center justify-center gap-1.5 w-full flex-wrap">
+                          <span className="text-sm font-bold text-foreground">{finalRanking[2]?.name}</span>
+                          {finalRanking[3] && (
+                            <>
+                              <span className="text-muted-foreground">-</span>
+                              <span className="text-sm font-bold text-foreground">{finalRanking[3]?.name}</span>
+                            </>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-muted-foreground uppercase tracking-widest mt-2">
+                          {finalRanking[3] ? 'Terceros Puestos' : 'Tercer Puesto'}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-muted-foreground uppercase tracking-widest mt-2">Terceros Puestos</span>
+                      <div className="w-full h-8 bg-gradient-to-t from-amber-500/20 to-transparent mt-2 rounded-b-xl" />
                     </div>
-                    <div className="w-full h-8 bg-gradient-to-t from-amber-500/20 to-transparent mt-2 rounded-b-xl" />
-                  </div>
+                  )}
                 </div>
               </div>
 
@@ -722,7 +898,7 @@ export default function BracketPage() {
                   <svg style={{ position: 'absolute', top: 0, left: 0, width: canvasW, height: canvasH, overflow: 'visible' }} className="pointer-events-none">
                     {rounds.slice(0, -1).map(round => {
                       const nextRound = round + 1;
-                      const nextMatches = matches.filter(m => m.round === nextRound);
+                      const nextMatches = activeMatches.filter(m => m.round === nextRound);
                       return nextMatches.map(parent => {
                         const c1Num = parent.match_number * 2 - 1;
                         const c2Num = parent.match_number * 2;
@@ -750,10 +926,10 @@ export default function BracketPage() {
                     })}
                   </svg>
 
-                  {matches.map(match => {
+                  {activeMatches.map(match => {
                     const x = colX(match.round);
                     const y = matchY[match.round]?.[match.match_number] ?? 0;
-                    const nextMatch = matches.find(m => m.round === match.round + 1 && m.match_number === Math.ceil(match.match_number / 2));
+                    const nextMatch = activeMatches.find(m => m.round === match.round + 1 && m.match_number === Math.ceil(match.match_number / 2));
                     const canSetWinner = isAdmin && !isFinished && !match.bye && !!match.player1_id && !!match.player2_id && (!nextMatch || !nextMatch.winner_id);
 
                     return (

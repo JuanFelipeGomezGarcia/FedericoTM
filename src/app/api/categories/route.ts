@@ -54,11 +54,23 @@ export async function POST(request: NextRequest) {
       players,
     } = await request.json()
 
-    const format = rawFormat === 'bracket' ? 'bracket' : 'groups'
+    const format =
+      rawFormat === 'bracket'
+        ? 'bracket'
+        : rawFormat === 'federico50'
+          ? 'federico50'
+          : 'groups'
     const playerNames: string[] = (players || '')
       .split('\n')
       .map((n: string) => n.trim())
       .filter((n: string) => n)
+
+    if (format === 'federico50' && playerNames.length < 4) {
+      return NextResponse.json(
+        { error: 'Se requieren al menos 4 participantes para esta modalidad' },
+        { status: 400 }
+      )
+    }
 
     if (playerNames.length < 2) {
       return NextResponse.json(
@@ -67,8 +79,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const ppg = format === 'bracket' ? 0 : Number(players_per_group)
-    const qpg = format === 'bracket' ? 0 : Number(qualified_per_group)
+    const ppg = format === 'bracket' ? 0 : format === 'federico50' ? 4 : Number(players_per_group)
+    const qpg = format === 'bracket' ? 0 : format === 'federico50' ? 4 : Number(qualified_per_group)
 
     if (format === 'groups' && (!ppg || ppg < 2 || !qpg || qpg < 1)) {
       return NextResponse.json(

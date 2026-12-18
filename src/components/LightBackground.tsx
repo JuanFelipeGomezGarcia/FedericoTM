@@ -7,7 +7,7 @@ export default function LightBackground() {
   if (theme !== 'light') return null
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+    <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
       {/* Círculo azul grande - esquina superior derecha */}
       <div className="absolute -top-32 -right-32 w-[520px] h-[520px] rounded-full bg-gradient-to-br from-sky-200/70 to-blue-100/50" />
 

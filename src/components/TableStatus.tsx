@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useRouter, usePathname } from 'next/navigation'
 import { X } from 'lucide-react'
 
 interface Assignment {
@@ -27,8 +28,11 @@ interface TableStatusProps {
 }
 
 export default function TableStatus({ tournamentId, isAdmin, updateTrigger = 0 }: TableStatusProps) {
+  const router = useRouter()
+  const pathname = usePathname()
   const [data, setData] = useState<TablesData>({ tablesCount: 0, assignments: {} })
   const scrollRef = useRef<HTMLDivElement>(null)
+  const didDragRef = useRef(false)
   const [isDragging, setIsDragging] = useState(false)
   const [startX, setStartX] = useState(0)
   const [scrollLeft, setScrollLeft] = useState(0)
@@ -80,6 +84,7 @@ export default function TableStatus({ tournamentId, isAdmin, updateTrigger = 0 }
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!scrollRef.current) return
+    didDragRef.current = false
     setIsDragging(true)
     setStartX(e.pageX - scrollRef.current.offsetLeft)
     setScrollLeft(scrollRef.current.scrollLeft)
@@ -97,8 +102,54 @@ export default function TableStatus({ tournamentId, isAdmin, updateTrigger = 0 }
     if (!isDragging || !scrollRef.current) return
     e.preventDefault()
     const x = e.pageX - scrollRef.current.offsetLeft
+    if (Math.abs(x - startX) > 6) {
+      didDragRef.current = true
+    }
     const walk = (x - startX) * 2 // Scroll speed multiplier
     scrollRef.current.scrollLeft = scrollLeft - walk
+  }
+
+  const getAssignmentTarget = (assignment: Assignment | undefined) => {
+    if (!assignment || assignment.matchType === 'manual') return null
+    const catId = assignment.categoryId
+    if (!catId || catId === 'null' || catId === 'undefined') return null
+
+    if (assignment.matchType === 'elimination') {
+      const path = `/tournament/${tournamentId}/category/${catId}/bracket`
+      const tierMatch = /^Llave ([BCD])\b/i.exec(assignment.groupName || '')
+      const tier = tierMatch ? tierMatch[1].toUpperCase() : null
+      const url = tier ? `${path}?tier=${tier}` : path
+      return { path, url, groupId: null as number | null, tier }
+    }
+
+    const path = `/tournament/${tournamentId}/category/${catId}`
+    const hash = assignment.groupId ? `#group-${assignment.groupId}` : ''
+    return { path, url: `${path}${hash}`, groupId: assignment.groupId || null, tier: null as string | null }
+  }
+
+  const handleTableClick = (assignment: Assignment | undefined) => {
+    if (didDragRef.current) {
+      didDragRef.current = false
+      return
+    }
+    const target = getAssignmentTarget(assignment)
+    if (!target) return
+
+    if (pathname === target.path) {
+      if (target.groupId) {
+        const el = document.getElementById(`group-${target.groupId}`)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          window.history.replaceState(null, '', `#group-${target.groupId}`)
+        }
+      } else if (target.tier) {
+        window.history.replaceState(null, '', `?tier=${target.tier}`)
+        window.dispatchEvent(new CustomEvent('bracket-tier-change', { detail: target.tier }))
+      }
+      return
+    }
+
+    router.push(target.url)
   }
 
   if (data.tablesCount === 0) return null
@@ -125,21 +176,42 @@ export default function TableStatus({ tournamentId, isAdmin, updateTrigger = 0 }
             {tables.map(tableNum => {
               const assignment = data.assignments[tableNum]
               const isOccupied = !!assignment
+              const target = getAssignmentTarget(assignment)
+              const isNavigable = isOccupied && !!target
 
               return (
                 <div 
-                  key={tableNum} 
+                  key={tableNum}
+                  onClick={isNavigable ? () => handleTableClick(assignment) : undefined}
+                  onKeyDown={isNavigable ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      handleTableClick(assignment)
+                    }
+                  } : undefined}
+                  role={isNavigable ? 'link' : undefined}
+                  tabIndex={isNavigable ? 0 : undefined}
+                  title={
+                    isNavigable
+                      ? `Ir a ${assignment.categoryName || 'categoría'}${assignment.groupName ? ` • ${assignment.groupName}` : ''}`
+                      : undefined
+                  }
                   className={`flex flex-col min-w-[160px] h-[88px] px-3.5 py-2.5 rounded-2xl border transition-all duration-300 ease-out flex-shrink-0 relative ${
                     isOccupied 
-                      ? 'bg-red-500/10 border-red-500/30 shadow-[0_4px_20px_rgba(239,68,68,0.15)] hover:border-red-500/50' 
+                      ? `bg-red-500/10 border-red-500/30 shadow-[0_4px_20px_rgba(239,68,68,0.15)] hover:border-red-500/50 ${isNavigable ? 'cursor-pointer hover:bg-red-500/15' : ''}` 
                       : 'bg-emerald-500/10 border-emerald-500/30 shadow-[0_4px_20px_rgba(16,185,129,0.1)] hover:border-emerald-500/50'
                   }`}
                 >
                   {isAdmin && isOccupied && (
                     <button
-                      onClick={() => handleClearTable(tableNum)}
+                      type="button"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleClearTable(tableNum)
+                      }}
                       disabled={clearingTable === tableNum}
-                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-muted-foreground/20 hover:bg-muted-foreground/40 border border-muted-foreground/30 flex items-center justify-center transition-all duration-200 disabled:opacity-50 cursor-pointer"
+                      className="absolute -top-2 -right-2 z-10 w-5 h-5 rounded-full bg-muted-foreground/20 hover:bg-muted-foreground/40 border border-muted-foreground/30 flex items-center justify-center transition-all duration-200 disabled:opacity-50 cursor-pointer"
                       title="Limpiar mesa"
                     >
                       <X size={12} className="text-muted-foreground" />

@@ -12,7 +12,7 @@ CREATE TABLE categories (
   id SERIAL PRIMARY KEY,
   tournament_id INTEGER REFERENCES tournaments(id) ON DELETE CASCADE,
   name VARCHAR(255) NOT NULL,
-  format VARCHAR(20) DEFAULT 'groups' CHECK (format IN ('groups', 'bracket')),
+  format VARCHAR(20) DEFAULT 'groups' CHECK (format IN ('groups', 'bracket', 'federico50')),
   players_per_group INTEGER NOT NULL DEFAULT 0,
   qualified_per_group INTEGER NOT NULL DEFAULT 0,
   is_finished BOOLEAN DEFAULT FALSE
@@ -50,6 +50,7 @@ CREATE TABLE round_robin_matches (
 CREATE TABLE elimination_matches (
   id SERIAL PRIMARY KEY,
   category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+  bracket_tier VARCHAR(10) NOT NULL DEFAULT 'main',
   round INTEGER NOT NULL,
   match_number INTEGER NOT NULL,
   player1_id INTEGER REFERENCES players(id),
@@ -90,3 +91,4 @@ CREATE INDEX idx_groups_category ON groups(category_id);
 CREATE INDEX idx_rr_matches_category ON round_robin_matches(category_id);
 CREATE INDEX idx_rr_matches_group ON round_robin_matches(group_id);
 CREATE INDEX idx_elim_matches_category ON elimination_matches(category_id);
+CREATE INDEX idx_elim_matches_category_tier ON elimination_matches(category_id, bracket_tier);

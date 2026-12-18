@@ -206,9 +206,25 @@ export async function createEliminationMatchesInDb(
   db: Queryable,
   categoryId: number,
   slots: (number | null)[],
-  bracketSize: number
+  bracketSize: number,
+  bracketTier = 'main'
 ): Promise<void> {
-  await db.query('DELETE FROM elimination_matches WHERE category_id = $1', [categoryId])
+  await db.query(
+    'DELETE FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2',
+    [categoryId, bracketTier]
+  )
+
+  // Caso especial: llave con un único jugador (campeón automático, p. ej. Llave D con 1 jugador)
+  if (bracketSize === 1) {
+    const solePlayer = slots[0] ?? null
+    if (solePlayer !== null) {
+      await db.query(
+        'INSERT INTO elimination_matches (category_id, bracket_tier, round, match_number, player1_id, player2_id, winner_id, bye, next_match_number) VALUES ($1, $2, 1, 1, $3, NULL, $3, true, NULL)',
+        [categoryId, bracketTier, solePlayer]
+      )
+    }
+    return
+  }
 
   const round1Matches = bracketSize / 2
   const numRounds = Math.log2(bracketSize)
@@ -221,8 +237,8 @@ export async function createEliminationMatchesInDb(
     const nextMatchNumber = hasNextRound ? Math.floor(i / 2) + 1 : null
 
     await db.query(
-      'INSERT INTO elimination_matches (category_id, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [categoryId, 1, i + 1, p1 || null, p2 || null, isMatchBye, nextMatchNumber]
+      'INSERT INTO elimination_matches (category_id, bracket_tier, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [categoryId, bracketTier, 1, i + 1, p1 || null, p2 || null, isMatchBye, nextMatchNumber]
     )
   }
 
@@ -230,21 +246,21 @@ export async function createEliminationMatchesInDb(
     const matchesInRound = bracketSize / Math.pow(2, r)
     for (let m = 1; m <= matchesInRound; m++) {
       await db.query(
-        'INSERT INTO elimination_matches (category_id, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [categoryId, r, m, null, null, false, r < numRounds ? Math.ceil(m / 2) : null]
+        'INSERT INTO elimination_matches (category_id, bracket_tier, round, match_number, player1_id, player2_id, bye, next_match_number) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [categoryId, bracketTier, r, m, null, null, false, r < numRounds ? Math.ceil(m / 2) : null]
       )
     }
   }
 
   const byeMatches = await db.query(
-    'SELECT * FROM elimination_matches WHERE category_id = $1 AND round = 1 AND bye = true',
-    [categoryId]
+    'SELECT * FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = 1 AND bye = true',
+    [categoryId, bracketTier]
   )
   for (const bm of byeMatches.rows) {
     const winnerId = bm.player1_id || bm.player2_id
     if (winnerId) {
       await db.query('UPDATE elimination_matches SET winner_id = $1 WHERE id = $2', [winnerId, bm.id])
-      await advanceWinner(categoryId, 1, bm.match_number, winnerId, db)
+      await advanceWinner(categoryId, 1, bm.match_number, winnerId, db, bracketTier)
     }
   }
 }
@@ -254,11 +270,12 @@ export async function advanceWinner(
   round: number,
   matchNumber: number,
   winnerId: number,
-  db: Queryable = pool
+  db: Queryable = pool,
+  bracketTier = 'main'
 ): Promise<void> {
   const currentMatch = await db.query(
-    'SELECT next_match_number FROM elimination_matches WHERE category_id = $1 AND round = $2 AND match_number = $3',
-    [categoryId, round, matchNumber]
+    'SELECT next_match_number FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = $3 AND match_number = $4',
+    [categoryId, bracketTier, round, matchNumber]
   )
   if (currentMatch.rows.length === 0) return
   const nextMatchNum = currentMatch.rows[0].next_match_number
@@ -268,15 +285,15 @@ export async function advanceWinner(
   const isPlayer1Slot = matchNumber % 2 === 1
 
   const nextMatch = await db.query(
-    'SELECT id FROM elimination_matches WHERE category_id = $1 AND round = $2 AND match_number = $3',
-    [categoryId, nextRound, nextMatchNum]
+    'SELECT id FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = $3 AND match_number = $4',
+    [categoryId, bracketTier, nextRound, nextMatchNum]
   )
   if (nextMatch.rows.length === 0) return
 
   const field = isPlayer1Slot ? 'player1_id' : 'player2_id'
   await db.query(
-    `UPDATE elimination_matches SET ${field} = $1 WHERE category_id = $2 AND round = $3 AND match_number = $4`,
-    [winnerId, categoryId, nextRound, nextMatchNum]
+    `UPDATE elimination_matches SET ${field} = $1 WHERE category_id = $2 AND bracket_tier = $3 AND round = $4 AND match_number = $5`,
+    [winnerId, categoryId, bracketTier, nextRound, nextMatchNum]
   )
 }
 
@@ -284,11 +301,12 @@ export async function clearWinnerInNextRound(
   categoryId: number,
   round: number,
   matchNumber: number,
-  db: Queryable = pool
+  db: Queryable = pool,
+  bracketTier = 'main'
 ): Promise<void> {
   const currentMatch = await db.query(
-    'SELECT next_match_number FROM elimination_matches WHERE category_id = $1 AND round = $2 AND match_number = $3',
-    [categoryId, round, matchNumber]
+    'SELECT next_match_number FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND round = $3 AND match_number = $4',
+    [categoryId, bracketTier, round, matchNumber]
   )
   if (currentMatch.rows.length === 0) return
   const nextMatchNum = currentMatch.rows[0].next_match_number
@@ -299,7 +317,7 @@ export async function clearWinnerInNextRound(
   const field = isPlayer1Slot ? 'player1_id' : 'player2_id'
 
   await db.query(
-    `UPDATE elimination_matches SET ${field} = NULL WHERE category_id = $1 AND round = $2 AND match_number = $3`,
-    [categoryId, nextRound, nextMatchNum]
+    `UPDATE elimination_matches SET ${field} = NULL WHERE category_id = $1 AND bracket_tier = $2 AND round = $3 AND match_number = $4`,
+    [categoryId, bracketTier, nextRound, nextMatchNum]
   )
 }

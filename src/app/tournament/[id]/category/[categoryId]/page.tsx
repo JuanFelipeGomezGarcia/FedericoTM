@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,12 +10,15 @@ import ThemeToggle from '@/components/ThemeToggle'
 import LightBackground from '@/components/LightBackground'
 import Logo from '@/components/Logo'
 import TableStatus from '@/components/TableStatus'
+import TournamentPlayerSearch from '@/components/TournamentPlayerSearch'
+import TableConflictModal, { TableConflictState } from '@/components/TableConflictModal'
 import { generateBergerSchedule } from '@/lib/berger'
 import { cn } from '@/lib/utils'
 
 interface Category {
   id: number
   name: string
+  format?: 'groups' | 'bracket' | 'federico50'
   players_per_group: number
   qualified_per_group: number
   is_finished?: boolean
@@ -76,7 +79,8 @@ export default function CategoryPage() {
   const [tableUpdateTrigger, setTableUpdateTrigger] = useState(0)
   const [showStandings, setShowStandings] = useState<Record<number, boolean>>({})
   const [draggedOverGroupId, setDraggedOverGroupId] = useState<number | null>(null)
-  const [tableConflictError, setTableConflictError] = useState<string | null>(null)
+  const [tableConflict, setTableConflict] = useState<TableConflictState | null>(null)
+  const scrolledHashRef = useRef<string | null>(null)
 
   const toggleStandings = (groupId: number) => {
     setShowStandings(prev => ({ ...prev, [groupId]: !prev[groupId] }))
@@ -212,10 +216,35 @@ export default function CategoryPage() {
     return () => clearInterval(interval)
   }, [fetchTables])
 
+  // Posicionar la vista en el cuadro indicado en el hash (#group-<id>) al cargar o cambiar hash
+  useEffect(() => {
+    if (groups.length === 0) return
+
+    const scrollToHashGroup = (force = false) => {
+      const hash = window.location.hash
+      if (!hash || !hash.startsWith('#group-')) return
+      if (!force && scrolledHashRef.current === hash) return
+
+      const el = document.getElementById(hash.slice(1))
+      if (el) {
+        scrolledHashRef.current = hash
+        requestAnimationFrame(() => {
+          el.scrollIntoView({ behavior: 'auto', block: 'start' })
+        })
+      }
+    }
+
+    scrollToHashGroup(false)
+
+    const handleHashChange = () => scrollToHashGroup(true)
+    window.addEventListener('hashchange', handleHashChange)
+    return () => window.removeEventListener('hashchange', handleHashChange)
+  }, [groups])
+
   const assignTable = async (tableNumber: number, match: Match, groupName: string) => {
     const token = localStorage.getItem('admin-token')
     if (!token) return
-    setTableConflictError(null)
+    setTableConflict(null)
     if (tableNumber <= 0) {
       // Liberar la mesa donde estaba este partido
       await fetch(`/api/tables?tournamentId=${tournamentId}&matchId=${match.id}&matchType=round-robin`, {
@@ -240,8 +269,18 @@ export default function CategoryPage() {
         })
       })
       if (res.status === 409) {
-        const data = await res.json()
-        setTableConflictError(data.message || 'Conflicto: un jugador ya está en otra mesa.')
+        const data = await res.json().catch(() => ({}))
+        const conflicts =
+          Array.isArray(data.conflicts) && data.conflicts.length > 0
+            ? data.conflicts
+            : data.player && data.conflictTable
+              ? [{ player: data.player, tableNumber: data.conflictTable }]
+              : []
+        setTableConflict({
+          message: data.message || 'Conflicto: un jugador ya está jugando en otra mesa.',
+          conflicts,
+        })
+        fetchTables()
         return
       }
     }
@@ -411,7 +450,7 @@ export default function CategoryPage() {
   if (!category) return <div className="text-center py-12 text-foreground">Cargando...</div>
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background relative isolate">
       <LightBackground />
       <header className="page-header">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
@@ -471,7 +510,7 @@ export default function CategoryPage() {
 
       <TableStatus tournamentId={tournamentId} isAdmin={isAdmin} updateTrigger={tableUpdateTrigger} />
 
-      <main className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
+      <main className="max-w-7xl mx-auto pt-6 pb-24 px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
           {groups.map(group => {
             const players = (group.players ?? [])
@@ -484,9 +523,10 @@ export default function CategoryPage() {
 
             return (
               <Card 
-                key={group.id} 
+                key={group.id}
+                id={`group-${group.id}`}
                 className={cn(
-                  "border-border/60 bg-card/20 overflow-hidden shadow-xl transition-all duration-200",
+                  "scroll-mt-36 border-border/60 bg-card/90 backdrop-blur-sm overflow-hidden shadow-xl transition-all duration-200",
                   draggedOverGroupId === group.id && "ring-2 ring-cyan-500 border-cyan-500 bg-cyan-950/20 scale-[1.01]"
                 )}
                 onDragOver={(e) => {
@@ -810,34 +850,63 @@ export default function CategoryPage() {
                                 </tr>
                               </thead>
                               <tbody>
-                                {gStandings.map((s, idx) => (
-                                  <tr
-                                    key={s.id}
-                                    className={`${idx < category.qualified_per_group ? 'bg-emerald-500/10' : ''} hover:bg-white/5 transition-colors`}
-                                  >
-                                    <td className="border border-border px-3 py-2 text-center font-bold text-foreground">
-                                      {idx + 1}
-                                    </td>
-                                    <td className="border border-border px-3 py-2 font-medium text-foreground">
-                                      {s.name}
-                                      {s.manualTiebreak !== null && (
-                                        <span className="ml-1 text-xs text-warning">(M)</span>
-                                      )}
-                                    </td>
-                                    <td className="border border-border px-2 py-2 text-center text-foreground">{s.played}</td>
-                                    <td className="border border-border px-2 py-2 text-center text-emerald-400 font-semibold">{s.wins}</td>
-                                    <td className="border border-border px-2 py-2 text-center text-red-400">{s.losses}</td>
-                                    <td className="border border-border px-2 py-2 text-center text-foreground">{s.setsWon}</td>
-                                    <td className="border border-border px-2 py-2 text-center text-foreground">{s.setsLost}</td>
-                                    <td className="border border-border px-2 py-2 text-center font-mono text-foreground font-bold">
-                                      {s.setDiff > 0 ? `+${s.setDiff}` : s.setDiff}
-                                    </td>
-                                  </tr>
-                                ))}
+                                {gStandings.map((s, idx) => {
+                                  const isF50 = category.format === 'federico50'
+                                  const rowBg = isF50
+                                    ? idx === 0
+                                      ? 'bg-emerald-500/10'
+                                      : idx === 1 || idx === 2
+                                        ? 'bg-cyan-500/10'
+                                        : 'bg-amber-500/10'
+                                    : idx < category.qualified_per_group
+                                      ? 'bg-emerald-500/10'
+                                      : ''
+                                  const tierLabel = isF50
+                                    ? idx === 0
+                                      ? { text: 'Llave B', cls: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30' }
+                                      : idx === 1 || idx === 2
+                                        ? { text: 'Llave C', cls: 'bg-cyan-500/15 text-cyan-500 border-cyan-500/30' }
+                                        : { text: 'Llave D', cls: 'bg-amber-500/15 text-amber-500 border-amber-500/30' }
+                                    : null
+
+                                  return (
+                                    <tr
+                                      key={s.id}
+                                      className={`${rowBg} hover:bg-white/5 transition-colors`}
+                                    >
+                                      <td className="border border-border px-3 py-2 text-center font-bold text-foreground">
+                                        {idx + 1}
+                                      </td>
+                                      <td className="border border-border px-3 py-2 font-medium text-foreground">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span>{s.name}</span>
+                                          {s.manualTiebreak !== null && (
+                                            <span className="text-xs text-warning">(M)</span>
+                                          )}
+                                          {tierLabel && (
+                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${tierLabel.cls}`}>
+                                              {tierLabel.text}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </td>
+                                      <td className="border border-border px-2 py-2 text-center text-foreground">{s.played}</td>
+                                      <td className="border border-border px-2 py-2 text-center text-emerald-400 font-semibold">{s.wins}</td>
+                                      <td className="border border-border px-2 py-2 text-center text-red-400">{s.losses}</td>
+                                      <td className="border border-border px-2 py-2 text-center text-foreground">{s.setsWon}</td>
+                                      <td className="border border-border px-2 py-2 text-center text-foreground">{s.setsLost}</td>
+                                      <td className="border border-border px-2 py-2 text-center font-mono text-foreground font-bold">
+                                        {s.setDiff > 0 ? `+${s.setDiff}` : s.setDiff}
+                                      </td>
+                                    </tr>
+                                  )
+                                })}
                               </tbody>
                             </table>
-                            <div className="mt-4 flex items-center gap-2 text-[10px] text-muted-foreground italic">
-                              Fondo verde = clasificados ({category.qualified_per_group} por grupo)
+                            <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground italic">
+                              {category.format === 'federico50'
+                                ? '1º → Llave B · 2º y 3º → Llave C · 4º → Llave D'
+                                : `Fondo verde = clasificados (${category.qualified_per_group} por grupo)`}
                             </div>
                           </CardContent>
                         </Card>
@@ -861,8 +930,8 @@ export default function CategoryPage() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {generateBergerSchedule(players.length).map((round) => (
-                          <div key={round.round} className="bg-secondary/10 rounded-lg p-3 border border-border/20">
-                            <div className="flex items-center gap-2 mb-2 pb-1.5 border-b border-white/5">
+                          <div key={round.round} className="bg-background/85 rounded-lg p-3 border border-border/50 shadow-sm">
+                            <div className="flex items-center gap-2 mb-2 pb-1.5 border-b border-border/40">
                               <span className="text-[10px] font-black text-cyan-500 bg-cyan-500/10 px-1.5 py-0.5 rounded">S{round.round}</span>
                             </div>
                             <div className="space-y-1.5">
@@ -873,7 +942,7 @@ export default function CategoryPage() {
                                 const isDone = !!matchObj?.result;
 
                                 return (
-                                  <div key={idx} className={`flex items-center justify-between gap-2 py-2 px-3 rounded-md transition-colors ${isDone ? 'bg-emerald-500/10' : 'bg-white/5 shadow-sm'}`}>
+                                  <div key={idx} className={`flex items-center justify-between gap-2 py-2 px-3 rounded-md border transition-colors ${isDone ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-card border-border/50 shadow-sm'}`}>
                                     <div className="flex items-center gap-2 flex-1 overflow-hidden">
                                       <span className="text-[10px] font-black text-cyan-500/60 shrink-0 tabular-nums bg-cyan-500/10 px-1.5 py-0.5 rounded leading-none">
                                         {m.p1Idx + 1}-{m.p2Idx + 1}
@@ -893,10 +962,10 @@ export default function CategoryPage() {
                                         <span className="text-xs text-emerald-500 font-black">✓</span>
                                       </div>
                                     ) : tablesCount > 0 && (
-                                      <div className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2 shrink-0">
                                         {isAdmin ? (
                                           <select
-                                            className="bg-background border border-border/50 rounded px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground focus:border-cyan-500/50 outline-none cursor-pointer"
+                                            className="bg-secondary border border-border rounded px-2 py-1 text-[11px] font-bold text-foreground focus:border-cyan-500/50 outline-none cursor-pointer"
                                             value={Object.keys(tableAssignments).find(num => tableAssignments[num as any].matchId === matchObj?.id) || ""}
                                             onChange={(e) => {
                                               if (matchObj) assignTable(parseInt(e.target.value) || 0, matchObj, group.name)
@@ -945,18 +1014,12 @@ export default function CategoryPage() {
         )}
       </main>
 
-      {/* ── Toast de conflicto de mesa ── */}
-      {tableConflictError && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 animate-in slide-in-from-bottom-4 duration-300">
-          <div className="flex items-center gap-3 bg-red-950 border border-red-500/50 text-red-200 rounded-xl px-5 py-4 shadow-2xl shadow-red-900/40 max-w-md">
-            <span className="text-red-400 text-lg shrink-0">⚠️</span>
-            <p className="text-sm font-medium flex-1">{tableConflictError}</p>
-            <button
-              onClick={() => setTableConflictError(null)}
-              className="text-red-400 hover:text-red-200 text-lg leading-none shrink-0 transition-colors"
-            >✕</button>
-          </div>
-        </div>
+      {/* ── Modal de conflicto de mesa (solo admin) ── */}
+      {isAdmin && (
+        <TableConflictModal
+          conflict={tableConflict}
+          onClose={() => setTableConflict(null)}
+        />
       )}
 
       {/* ── Panel de desempate manual ── */}
@@ -1001,6 +1064,8 @@ export default function CategoryPage() {
           </div>
         </div>
       )}
+
+      <TournamentPlayerSearch tournamentId={tournamentId} />
     </div>
   )
 }

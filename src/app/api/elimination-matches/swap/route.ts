@@ -23,9 +23,13 @@ export async function POST(request: NextRequest) {
     }
 
     const categoryId = matchA.category_id
+    const tier = matchA.bracket_tier || 'main'
+    if ((matchB.bracket_tier || 'main') !== tier) {
+      return NextResponse.json({ error: 'Cannot swap players across different brackets' }, { status: 400 })
+    }
     const winnersRes = await client.query(
-      'SELECT id FROM elimination_matches WHERE category_id = $1 AND winner_id IS NOT NULL AND bye = false',
-      [categoryId]
+      'SELECT id FROM elimination_matches WHERE category_id = $1 AND bracket_tier = $2 AND winner_id IS NOT NULL AND bye = false',
+      [categoryId, tier]
     )
     if (winnersRes.rows.length > 0) {
       return NextResponse.json({ error: 'Cannot swap players after tournament has started results' }, { status: 400 })
@@ -62,9 +66,9 @@ export async function POST(request: NextRequest) {
       )
 
       if (m.winner_id) {
-        await advanceWinner(categoryId, m.round, m.match_number, m.winner_id, client)
+        await advanceWinner(categoryId, m.round, m.match_number, m.winner_id, client, tier)
       } else {
-        await clearWinnerInNextRound(categoryId, m.round, m.match_number, client)
+        await clearWinnerInNextRound(categoryId, m.round, m.match_number, client, tier)
       }
     }
 
